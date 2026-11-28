@@ -1,0 +1,5 @@
+<library path="snake_planner">
+  <class type="snake_planner::SnakePlanner" base_class_type="nav2_core::GlobalPlanner">
+    <description>Snake coverage planner</description>
+  </class>
+</library>

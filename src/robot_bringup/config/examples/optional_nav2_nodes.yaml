@@ -1,0 +1,26 @@
+# Examples only: these nodes are not started by robot_nav2.launch.xml.
+waypoint_follower:
+  ros__parameters:
+    use_sim_time: True
+    loop_rate: 20
+    stop_on_failure: false
+    waypoint_task_executor_plugin: "wait_at_waypoint"
+    wait_at_waypoint:
+      plugin: "nav2_waypoint_follower::WaitAtWaypoint"
+      enabled: True
+      waypoint_pause_duration: 200
+
+velocity_smoother:
+  ros__parameters:
+    use_sim_time: True
+    smoothing_frequency: 20.0
+    scale_velocities: false
+    feedback: "OPEN_LOOP"
+    max_velocity: [0.25, 0.0, 1.5]    
+    min_velocity: [-0.25, 0.0, -1.5]
+    max_accel: [0.4, 0.0, 3.0]        
+    max_decel: [-0.4, 0.0, -3.0]
+    odom_topic: /diff_drive_controller/odom
+    odom_duration: 0.1
+    deadband_velocity: [0.0, 0.0, 0.0]
+    velocity_timeout: 1.0
