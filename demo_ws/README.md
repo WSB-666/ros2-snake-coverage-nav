@@ -65,7 +65,7 @@ ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args \
 cd /home/wsb/data/ros2/project/snake_coverage_ws/demo_ws
 source env.sh
 ros2 run nav2_map_server map_saver_cli -f "$PWD/maps/demo_map" \
-  --ros-args -p use_sim_time:=true
+  --ros-args -p use_sim_time:=true -p save_map_timeout:=10.0
 ```
 
 保存后，在终端 A 按 `Ctrl+C` 停止建图。在同一个终端重新执行：
@@ -103,3 +103,5 @@ ros2 pkg prefix path_planning
 ## 6. 本机验证记录
 
 2026-12-01 已编译通过全部 4 个包，并验证默认场景启动、激光数据、里程计和 Nav2 规划器激活。设置初始位姿后，`ComputePathToPose` 请求成功返回 2556 个路径点，使用 `snake_planner::SnakePlanner`。本次检查验证到路径生成，未执行整场覆盖运动。
+
+2026-12-01 另已实测 SLAM：仿真小车前进约 1.26 米并转向，持续收到地图更新，已知栅格从 3049 增加到 28965。试建结果保存为 `maps/slam_trial.yaml` 和 `maps/slam_trial.pgm`，分辨率 0.05 米、尺寸 275 × 338 栅格。这是短距离试建地图，尚未遍历整个场景。保存命令使用 10 秒等待时间，减少等待地图消息时偶发超时的情况。
