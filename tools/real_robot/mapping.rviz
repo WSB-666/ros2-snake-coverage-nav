@@ -205,6 +205,18 @@ Visualization Manager:
       Reliability Policy: Reliable
       Value: /real_robot/display_markers
     Value: true
+  - Class: rviz_default_plugins/MarkerArray
+    Enabled: true
+    Name: Nearby live obstacles - orange
+    Namespaces: {}
+    Topic:
+      Depth: 1
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Filter size: 50
+      Value: /real_robot/live_obstacle_returns
+    Value: true
   Enabled: true
   Global Options:
     Background Color: 34; 41; 49
