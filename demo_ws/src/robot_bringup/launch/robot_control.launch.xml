@@ -1,0 +1,31 @@
+<launch>
+
+    <!-- 随包提供场景所需模型，替代作者机器上的绝对路径。 -->
+    <set_env name="GZ_SIM_RESOURCE_PATH" value="$(find-pkg-share robot_bringup)/models:$(env GZ_SIM_RESOURCE_PATH '')"/>
+
+    <let name="urdf_path" value="$(find-pkg-share robot_description)/urdf/robot.urdf.xacro" />
+    <let name="gazebo_config_path" value="$(find-pkg-share robot_bringup)/config/gazebo_bridge.yaml"/>
+
+    <node pkg="robot_state_publisher" exec="robot_state_publisher" >
+        <param name="robot_description" value="$(command 'xacro $(var urdf_path)')" />
+    </node>
+
+    <!-- <node pkg="controller_manager" exec="ros2_control_node" >
+        <param from="$(find-pkg-share robot_bringup)/config/robot_controllers.yaml" />
+    </node> -->
+
+    <include file="$(find-pkg-share ros_gz_sim)/launch/gz_sim.launch.py" >
+        <arg name="gz_args" value="$(find-pkg-share robot_bringup)/worlds/worlds.sdf -r" />
+    </include>
+
+    <node pkg="ros_gz_sim" exec="create" args="-topic robot_description" />
+
+    <node pkg="ros_gz_bridge" exec="parameter_bridge">
+        <param name="config_file" value="$(var gazebo_config_path)"/>
+    </node> 
+
+    <node pkg="controller_manager" exec="spawner" args="joint_state_broadcaster" />
+
+    <node pkg="controller_manager" exec="spawner" args="diff_drive_controller" />
+
+</launch>
