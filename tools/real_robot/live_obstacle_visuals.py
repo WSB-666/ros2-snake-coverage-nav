@@ -31,16 +31,20 @@ def nearby_geometry(scan, maximum_range=2.5, maximum_gap=0.10):
 class LiveObstacleVisuals(Node):
     def __init__(self):
         super().__init__('real_robot_live_obstacle_visuals')
-        self.declare_parameter('maximum_range', 2.5)
+        self.declare_parameter('maximum_range', 8.0)
         self.maximum_range = float(self.get_parameter('maximum_range').value)
         self.publisher = self.create_publisher(MarkerArray, '/real_robot/live_obstacle_returns', 1)
         self.create_subscription(LaserScan, '/scan', self.receive, qos_profile_sensor_data)
 
     def receive(self, scan):
         points, segments = nearby_geometry(scan, self.maximum_range)
+        # A continuous surface needs one line, not a sphere on every beam.
+        # Preserve isolated returns: a thin obstacle may produce only one hit.
+        connected = set(segments)
+        isolated = [point for point in points if point not in connected]
         items = []
-        for number, kind, geometry, size in [(0, Marker.SPHERE_LIST, points, .035),
-                                             (1, Marker.LINE_LIST, segments, .04)]:
+        for number, kind, geometry, size in [(0, Marker.SPHERE_LIST, isolated, .025),
+                                             (1, Marker.LINE_LIST, segments, .025)]:
             marker = Marker()
             marker.header = scan.header
             marker.ns = 'live_measured_returns'
