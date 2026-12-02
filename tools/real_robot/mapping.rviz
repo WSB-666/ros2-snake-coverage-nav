@@ -72,8 +72,31 @@ Visualization Manager:
     Class: rviz_default_plugins/Map
     Color Scheme: map
     Draw Behind: true
-    Enabled: true
-    Name: Map - walls and free space
+    Enabled: false
+    Name: Filled outline map (optional)
+    Topic:
+      Depth: 5
+      Durability Policy: Transient Local
+      Filter size: 10
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /real_robot/outline_map
+    Update Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /real_robot/outline_map_updates
+    Use Timestamp: false
+    Value: false
+  - Alpha: 1.0
+    Binary representation: false
+    Binary threshold: 100
+    Class: rviz_default_plugins/Map
+    Color Scheme: map
+    Draw Behind: true
+    Enabled: false
+    Name: Raw map (optional)
     Topic:
       Depth: 5
       Durability Policy: Transient Local
@@ -88,7 +111,7 @@ Visualization Manager:
       Reliability Policy: Reliable
       Value: /map_updates
     Use Timestamp: false
-    Value: true
+    Value: false
   - Alpha: 1
     Class: rviz_default_plugins/RobotModel
     Collision Enabled: false
@@ -206,7 +229,7 @@ Visualization Manager:
       Value: /real_robot/display_markers
     Value: true
   - Class: rviz_default_plugins/MarkerArray
-    Enabled: true
+    Enabled: false
     Name: Live obstacle contours - orange
     Namespaces: {}
     Topic:
@@ -216,6 +239,17 @@ Visualization Manager:
       Reliability Policy: Reliable
       Filter size: 50
       Value: /real_robot/live_obstacle_returns
+    Value: false
+  - Class: rviz_default_plugins/MarkerArray
+    Enabled: true
+    Name: Solid obstacle boundaries
+    Namespaces: {}
+    Topic:
+      Depth: 1
+      Durability Policy: Transient Local
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /real_robot/map_outlines
     Value: true
   Enabled: true
   Global Options:
