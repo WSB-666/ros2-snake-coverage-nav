@@ -157,26 +157,12 @@ class MappingVisuals(Node):
                 yaw = math.atan2(2 * (q.w*q.z + q.x*q.y), 1 - 2 * (q.y*q.y + q.z*q.z))
                 pose_text = f'位置：x {p.x:.2f} m，y {p.y:.2f} m，朝向 {math.degrees(yaw):.0f}°'
                 arrow = self.marker(0, Marker.ARROW, 'base_footprint', (1.0, 0.36, 0.02, 1.0))
-                arrow.pose.position.x = -0.15
-                arrow.pose.position.z = 0.35
-                arrow.scale.x, arrow.scale.y, arrow.scale.z = 0.85, 0.22, 0.25
+                arrow.pose.position.x = -0.05
+                arrow.pose.position.z = 0.20
+                arrow.scale.x, arrow.scale.y, arrow.scale.z = 0.12, 0.025, 0.035
                 items.append(arrow)
-                # Enlarged schematic locator, not a collision/safety footprint.
-                outline = self.marker(1, Marker.LINE_STRIP, 'base_footprint', (0.02, 0.25, 0.8, 1.0))
-                outline.scale.x = 0.055
-                outline.points = [Point(x=x, y=y, z=0.3) for x,y in
-                                  [(-0.35,-0.28),(0.35,-0.28),(0.35,0.28),(-0.35,0.28),(-0.35,-0.28)]]
-                items.append(outline)
-                text = self.marker(2, Marker.TEXT_VIEW_FACING, 'base_footprint', (0.05, 0.15, 0.85, 1.0))
-                text.pose.position.y = -0.6
-                text.pose.position.z = 0.4
-                text.scale.z = 0.28
-                text.text = 'ROBOT'
-                items.append(text)
-                body = self.marker(4, Marker.CUBE, 'base_footprint', (0.10, 0.55, 0.95, 0.8))
-                body.pose.position.z = 0.23
-                body.scale.x, body.scale.y, body.scale.z = 0.7, 0.56, 0.03
-                items.append(body)
+                # RViz renders the vendor URDF at its native metric scale.
+                # Keep only a compact heading arrow, without an enlarged body box.
         except TransformException:
             pass
         if frames:
@@ -193,9 +179,9 @@ class MappingVisuals(Node):
             label.scale.z, label.text = 0.22, '1 m'
             items.append(label)
         if self.trail.segments:
-            trail = self.marker(3, Marker.LINE_LIST, self.trail.frame, (0.0, 0.75, 0.85, 1.0), 2.0)
-            trail.scale.x = 0.06
-            trail.points = [Point(x=x, y=y, z=0.18) for segment in self.trail.segments for x,y in segment]
+            trail = self.marker(3, Marker.LINE_LIST, self.trail.frame, (0.22, 0.48, 0.52, 0.25), 2.0)
+            trail.scale.x = 0.008
+            trail.points = [Point(x=x, y=y, z=0.01) for segment in self.trail.segments for x,y in segment]
             items.append(trail)
         self.markers.publish(MarkerArray(markers=items))
         metrics = self.metrics
