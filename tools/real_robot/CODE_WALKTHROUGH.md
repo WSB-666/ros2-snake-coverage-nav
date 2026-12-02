@@ -39,7 +39,7 @@ flowchart TD
 | `mircoros_v2/src/microros_v2_bringup/config/ekf.yaml` | 厂家提供的定位融合配置 | 使用了哪些测量 |
 | `real_robot/slam.yaml` | 雷达话题、坐标系、地图分辨率等建图参数 | 地图如何生成 |
 | `real_robot/mapping_visuals.py` | 小车标记、轨迹、面积统计、跟随视图坐标系 | 自定义显示的核心 |
-| `real_robot/map_outline_visuals.py` | 累计地图转为连续轮廓，仅供显示 | 连通块、闭运算、轮廓简化 |
+| `real_robot/map_outline_visuals.py` | 累计地图转为连续轮廓，仅供显示 | 占用格边提取、共线合并 |
 | `real_robot/live_obstacle_visuals.py` | 把附近有效激光点加粗显示 | 实时回波如何处理 |
 | `real_robot/mapping.rviz` | 地图、点云、标记和视角的显示设置 | RViz 是显示端 |
 | `real_robot/ptz_joint_states.py` | 将云台角度转换为模型关节状态 | 模型姿态适配 |
@@ -301,4 +301,4 @@ self.root.after(50, self.tick)
 不必逐行讲完整脚本。先让听众理解每个模块的输入和输出，再用少量核心代码说明它如何完成任务。
 
 
-2026-12-02 默认显示改为地图连续轮廓：`map_outline_visuals.py` 订阅 `/map`，独立发布显示轮廓和填充图。原始地图、实时点与短线默认隐藏，可在 RViz 单独启用对照；几何整理参数和限制见同目录 README。
+2026-12-02 默认显示改为地图连续轮廓：`map_outline_visuals.py` 订阅 `/map`，独立发布显示轮廓和填充图。原始地图、实时点与短线默认隐藏，可在 RViz 单独启用对照；当前只合并共线格边，不补断口或过滤小障碍；限制见同目录 README。
