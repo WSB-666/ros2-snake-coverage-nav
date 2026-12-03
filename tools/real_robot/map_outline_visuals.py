@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Draw the exact occupied-cell boundaries without changing map geometry."""
 from copy import deepcopy
+import cv2
 import numpy as np
 import rclpy
 from geometry_msgs.msg import Point
@@ -30,9 +31,66 @@ def outline_geometry(values, resolution):
     return occupied, segments
 
 
+def readable_geometry(values, resolution):
+    """Trace occupied/free interfaces; simplify within 0.8 cell, display only."""
+    occupied = values >= 65
+    free = (values >= 0) & (values < 25)
+    edges = set()
+    h, w = values.shape
+    for y, x in np.argwhere(occupied):
+        # Only the observed free-space side of a wall is an interior boundary.
+        for dx, dy, a, b in (
+            (0, -1, (x, y), (x+1, y)),
+            (0, 1, (x, y+1), (x+1, y+1)),
+            (-1, 0, (x, y), (x, y+1)),
+            (1, 0, (x+1, y), (x+1, y+1)),
+        ):
+            nx, ny = x+dx, y+dy
+            if 0 <= nx < w and 0 <= ny < h and free[ny, nx]:
+                edges.add(tuple(sorted((a, b))))
+    adjacency = {}
+    for a, b in edges:
+        adjacency.setdefault(a, set()).add(b)
+        adjacency.setdefault(b, set()).add(a)
+    remaining = set(edges)
+    lines = []
+    while remaining:
+        # Start at an endpoint/branch first so separate surfaces stay separate.
+        seed = min(remaining)
+        start = next((v for v in seed if len(adjacency[v]) != 2), seed[0])
+        path = [start]
+        current = start
+        while True:
+            choices = sorted(v for v in adjacency[current]
+                             if tuple(sorted((current, v))) in remaining)
+            if not choices:
+                break
+            nxt = choices[0]
+            remaining.remove(tuple(sorted((current, nxt))))
+            path.append(nxt)
+            current = nxt
+            if current == start or len(adjacency[current]) != 2:
+                break
+        if len(path) < 2:
+            continue
+        closed = path[0] == path[-1]
+        original = np.asarray(path[:-1] if closed else path, dtype=np.float32)
+        approx = cv2.approxPolyDP(original.reshape(-1, 1, 2), 0.8, closed)[:, 0, :]
+        # Tiny obstacles must not collapse to a line or a single vertex.
+        if len(approx) < (3 if closed else 2):
+            approx = original
+        pairs = list(zip(approx[:-1], approx[1:]))
+        if closed:
+            pairs.append((approx[-1], approx[0]))
+        lines.extend(((a * resolution, b * resolution) for a, b in pairs))
+    return occupied.astype(np.uint8), lines
+
+
 class MapOutlineVisuals(Node):
     def __init__(self):
         super().__init__('real_robot_map_outline_visuals')
+        self.declare_parameter('exact_cell_edges', False)
+        self.exact_edges = self.get_parameter('exact_cell_edges').value
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.background = self.create_publisher(OccupancyGrid, '/real_robot/outline_map', qos)
         self.outlines = self.create_publisher(MarkerArray, '/real_robot/map_outlines', qos)
@@ -43,7 +101,8 @@ class MapOutlineVisuals(Node):
         if not w or not h or res <= 0 or len(message.data) != w * h:
             return
         values = np.asarray(message.data, dtype=np.int16).reshape(h, w)
-        mask, segments = outline_geometry(values, res)
+        geometry = outline_geometry if self.exact_edges else readable_geometry
+        mask, segments = geometry(values, res)
         view = deepcopy(message)
         pixels = np.where(values < 0, -1, 0).astype(np.int8)
         pixels[mask != 0] = 100
