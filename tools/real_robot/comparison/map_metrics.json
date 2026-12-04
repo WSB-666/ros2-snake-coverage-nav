@@ -1,0 +1,44 @@
+[
+  {
+    "method": "Cartographer",
+    "file": "enclosed_cartographer_20261204.yaml",
+    "resolution_m": 0.05,
+    "width_cells": 80,
+    "height_cells": 87,
+    "known_m2": 4.74,
+    "free_m2": 3.59,
+    "occupied_m2": 1.14,
+    "known_bbox_m": [
+      3.15,
+      3.45
+    ]
+  },
+  {
+    "method": "SLAM Toolbox（关闭回环）",
+    "file": "enclosed_slam_toolbox_guarded_20261204.yaml",
+    "resolution_m": 0.05,
+    "width_cells": 100,
+    "height_cells": 151,
+    "known_m2": 5.83,
+    "free_m2": 4.23,
+    "occupied_m2": 1.61,
+    "known_bbox_m": [
+      4.05,
+      7.5
+    ]
+  },
+  {
+    "method": "Gmapping（三圈）",
+    "file": "enclosed_gmapping_20261204.yaml",
+    "resolution_m": 0.05,
+    "width_cells": 384,
+    "height_cells": 384,
+    "known_m2": 10.51,
+    "free_m2": 8.94,
+    "occupied_m2": 1.57,
+    "known_bbox_m": [
+      8.25,
+      5.95
+    ]
+  }
+]
