@@ -1,0 +1,26 @@
+[
+  {
+    "method": "Cartographer",
+    "route_points": 187,
+    "length_m": 9.3,
+    "min_obstacle_center_distance_m": 0.255,
+    "start": "demonstration: maximum-clearance cell, not current robot pose",
+    "scope": "static saved-map planning only; not a navigation or collision guarantee"
+  },
+  {
+    "method": "SLAM Toolbox",
+    "route_points": 155,
+    "length_m": 7.7,
+    "min_obstacle_center_distance_m": 0.269,
+    "start": "demonstration: maximum-clearance cell, not current robot pose",
+    "scope": "static saved-map planning only; not a navigation or collision guarantee"
+  },
+  {
+    "method": "Gmapping",
+    "route_points": 167,
+    "length_m": 8.3,
+    "min_obstacle_center_distance_m": 0.255,
+    "start": "demonstration: maximum-clearance cell, not current robot pose",
+    "scope": "static saved-map planning only; not a navigation or collision guarantee"
+  }
+]
