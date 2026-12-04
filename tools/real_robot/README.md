@@ -97,3 +97,12 @@ ros2 run rviz2 rviz2 -d /绝对路径/snake_coverage_ws/tools/real_robot/laser_c
 
 
 2026-12-02 显示调整：连续有效回波主要显示为 2.5 cm 宽的短线，不再在每个连线点叠加圆球；孤立有效回波仍显示小点，避免漏看细小障碍。原始 LaserScan 点默认关闭，可勾选 `Raw laser points (optional)` 查看。轮廓上限改为 8 m，并仍受消息有效范围限制。显示调整没有滤除地图中的占用栅格，黑色散点与重影仍需通过测距和定位检查确认原因。
+
+
+## 相机预览与卡顿排查
+
+`camera_preview.py` 接收 HTTP MJPEG 视频。使用 `read1()` 尽快处理已到达的数据，每批只解码最新完整 JPEG，界面约每 33 ms 检查新帧；实际画面更新仍受相机帧率和网络限制。窗口放大采用较轻量的双线性缩放。该程序不发布 ROS 图像，也不发送底盘或相机设置指令。
+
+本机用 `/home/wsb/data/ros2/MicroROS_V2/start-camera-preview.sh` 启动。仓库副本可通过 `python3 tools/real_robot/camera_preview.py --state /路径/camera_setup_status.json` 使用（依赖 Pillow、Tkinter）。状态文件需提供 `camera_ip`，不要加入 WiFi 密码。
+
+2026-12-04 短时诊断：相机 5 次 ICMP 探测只有 2 次回复，回复约 127～209 ms，单路 HTTP 视频读取也出现超时。这说明当时连接不稳定，不能从这组短测推断固定丢包率或画面的端到端延迟。优先检查小车供电、相机天线和路由器距离；避免多个预览客户端同时拉流。读取优化只能减少电脑端等待，无法修复无线链路或提高相机真实采集帧率。
