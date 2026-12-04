@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Cartographer | enclosed_cartographer_20261204 | 厂家 2D 配置，另存 pbstream，未加时间过滤 |
 | SLAM Toolbox | enclosed_slam_toolbox_guarded_20261204 | 时间过滤、关闭回环、隔帧处理；另存 data 和 posegraph |
-| Gmapping | 待完成后保存 | 使用时间过滤，5 厘米栅格，隔帧处理 |
+| Gmapping | enclosed_gmapping_20261204 | 使用时间过滤，5 厘米栅格，隔帧处理；用户完成三圈后保存 YAML/PGM |
 
 前两份地图 YAML/PGM 保存成功，SLAM Toolbox 序列化返回 result=0。记录的是实际配置下的结果，不是相同参数或相同输入的严格算法性能测试。
 
@@ -37,3 +37,5 @@ ros2 launch /home/wsb/data/ros2/project/snake_coverage_ws/tools/real_robot/gmapp
 ## 对比方式
 
 实机遥控，以相近速度和路线绕场地，包含直线、转弯和回到起点。不要在两次实验间移动围挡。比较：边长与实际尺寸、直线边界和角点、重复一圈后的重影/分裂、缺口和围挡外误建区域。灰色未知区、不同地图原点和初始外框大小不作为精度结论。严格比较应录制同一份传感器数据并离线回放。
+
+Gmapping 三圈地图已保存并验证 PGM 可读取，384×384 格、0.05 米/格。该尺寸含初始未知区，不等于实际场地尺寸。保存后未停止当前建图会话。
