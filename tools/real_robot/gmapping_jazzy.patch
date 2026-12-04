@@ -1,0 +1,118 @@
+--- a/slam_gmapping/include/slam_gmapping/slam_gmapping.h
++++ b/slam_gmapping/include/slam_gmapping/slam_gmapping.h
+@@ -35,12 +35,12 @@
+ #include "geometry_msgs/msg/pose.hpp"
+ #include "geometry_msgs/msg/pose_stamped.hpp"
+ #include "geometry_msgs/msg/transform_stamped.hpp"
+-#include "tf2_geometry_msgs/tf2_geometry_msgs.h"
+-#include "tf2_ros/transform_listener.h"
+-#include "tf2_ros/transform_broadcaster.h"
+-#include "tf2/utils.h"
+-#include "message_filters/subscriber.h"
+-#include "tf2_ros/message_filter.h"
++#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
++#include "tf2_ros/transform_listener.hpp"
++#include "tf2_ros/transform_broadcaster.hpp"
++#include "tf2/utils.hpp"
++#include "message_filters/subscriber.hpp"
++#include "tf2_ros/message_filter.hpp"
+ 
+ #include "gmapping/gridfastslam/gridslamprocessor.h"
+ #include "gmapping/sensor/sensor_base/sensor.h"
+--- a/slam_gmapping/src/slam_gmapping.cpp
++++ b/slam_gmapping/src/slam_gmapping.cpp
+@@ -23,7 +23,7 @@
+ 
+ #include "slam_gmapping/slam_gmapping.h"
+ 
+-#include "tf2_ros/create_timer_ros.h"
++#include "tf2_ros/create_timer_ros.hpp"
+ 
+ #define MAP_IDX(sx, i, j) ((sx) * (j) + (i))
+ 
+@@ -58,48 +58,48 @@
+     got_first_scan_ = false;
+     got_map_ = false;
+ 
+-    throttle_scans_ = 1;
+-    base_frame_ = "base_link";
+-    map_frame_ = "map";
+-    odom_frame_ = "odom";
+-    transform_publish_period_ = 0.05;
+-
+-    map_update_interval_ = tf2::durationFromSec(0.5);
+-    maxUrange_ = 80.0;  maxRange_ = 0.0;
+-    minimum_score_ = 0;
+-    sigma_ = 0.05;
+-    kernelSize_ = 1;
+-    lstep_ = 0.05;
+-    astep_ = 0.05;
+-    iterations_ = 5;
+-    lsigma_ = 0.075;
+-    ogain_ = 3.0;
+-    lskip_ = 0;
+-    srr_ = 0.1;
+-    srt_ = 0.2;
+-    str_ = 0.1;
+-    stt_ = 0.2;
+-    linearUpdate_ = 1.0;
+-    angularUpdate_ = 0.5;
+-    temporalUpdate_ = 1.0;
+-    resampleThreshold_ = 0.5;
+-    particles_ = 30;
+-    xmin_ = -10.0;
+-    ymin_ = -10.0;
+-    xmax_ = 10.0;
+-    ymax_ = 10.0;
+-    delta_ = 0.05;
+-    occ_thresh_ = 0.25;
+-    llsamplerange_ = 0.01;
+-    llsamplestep_ = 0.01;
+-    lasamplerange_ = 0.005;
+-    lasamplestep_ = 0.005;
++    throttle_scans_ = this->declare_parameter("throttle_scans", 1);
++    base_frame_ = this->declare_parameter("base_frame", "base_link");
++    map_frame_ = this->declare_parameter("map_frame", "map");
++    odom_frame_ = this->declare_parameter("odom_frame", "odom");
++    transform_publish_period_ = this->declare_parameter("transform_publish_period", 0.05);
++
++    map_update_interval_ = tf2::durationFromSec(this->declare_parameter("map_update_interval", 0.5));
++    maxUrange_ = this->declare_parameter("maxUrange", 80.0);  maxRange_ = this->declare_parameter("maxRange", 0.0);
++    minimum_score_ = this->declare_parameter("minimum_score", 0.0);
++    sigma_ = this->declare_parameter("sigma", 0.05);
++    kernelSize_ = this->declare_parameter("kernelSize", 1);
++    lstep_ = this->declare_parameter("lstep", 0.05);
++    astep_ = this->declare_parameter("astep", 0.05);
++    iterations_ = this->declare_parameter("iterations", 5);
++    lsigma_ = this->declare_parameter("lsigma", 0.075);
++    ogain_ = this->declare_parameter("ogain", 3.0);
++    lskip_ = this->declare_parameter("lskip", 0);
++    srr_ = this->declare_parameter("srr", 0.1);
++    srt_ = this->declare_parameter("srt", 0.2);
++    str_ = this->declare_parameter("str", 0.1);
++    stt_ = this->declare_parameter("stt", 0.2);
++    linearUpdate_ = this->declare_parameter("linearUpdate", 1.0);
++    angularUpdate_ = this->declare_parameter("angularUpdate", 0.5);
++    temporalUpdate_ = this->declare_parameter("temporalUpdate", 1.0);
++    resampleThreshold_ = this->declare_parameter("resampleThreshold", 0.5);
++    particles_ = this->declare_parameter("particles", 30);
++    xmin_ = this->declare_parameter("xmin", -10.0);
++    ymin_ = this->declare_parameter("ymin", -10.0);
++    xmax_ = this->declare_parameter("xmax", 10.0);
++    ymax_ = this->declare_parameter("ymax", 10.0);
++    delta_ = this->declare_parameter("delta", 0.05);
++    occ_thresh_ = this->declare_parameter("occ_thresh", 0.25);
++    llsamplerange_ = this->declare_parameter("llsamplerange", 0.01);
++    llsamplestep_ = this->declare_parameter("llsamplestep", 0.01);
++    lasamplerange_ = this->declare_parameter("lasamplerange", 0.005);
++    lasamplestep_ = this->declare_parameter("lasamplestep", 0.005);
+     tf_delay_ = transform_publish_period_;
+ }
+ 
+ void SlamGmapping::startLiveSlam() {
+     entropy_publisher_ = this->create_publisher<std_msgs::msg::Float64>("entropy", rclcpp::SystemDefaultsQoS());
+-    sst_ = this->create_publisher<nav_msgs::msg::OccupancyGrid>("map", rclcpp::SystemDefaultsQoS());
++    sst_ = this->create_publisher<nav_msgs::msg::OccupancyGrid>("map", rclcpp::QoS(1).transient_local());
+     sstm_ = this->create_publisher<nav_msgs::msg::MapMetaData>("map_metadata", rclcpp::SystemDefaultsQoS());
+     scan_filter_sub_ = std::make_shared<message_filters::Subscriber<sensor_msgs::msg::LaserScan>>
+             (node_, "scan", rclcpp::SensorDataQoS().get_rmw_qos_profile());
