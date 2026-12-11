@@ -28,6 +28,23 @@ class SegmentationTest(unittest.TestCase):
         self.assertTrue(all(x.length <= .55 + .05 + 1e-9 for x in s))
         self.assertAlmostEqual(sum(x.length for x in s), 1.5)
 
+    def test_continuous_run_preserves_reversal_and_lane_change(self):
+        # Real trial pattern: a long straight run, a retraced connector,
+        # then a lane change. Only the artificial straight-line stop goes away.
+        p = [(0, -i * .05) for i in range(19)]
+        p += [(0, -.85), (0, -.80), (0, -.75)]
+        p += [(i * .05, -.75) for i in range(1, 5)]
+        p += [(.20, -.70), (.20, -.65)]
+        before = split_segments(p)
+        after = split_segments(p, max_length=2.0)
+        self.assertEqual(len(before), 5)
+        self.assertEqual([(s.start, s.end) for s in after],
+                         [(0, 18), (18, 21), (21, 25), (25, 27)])
+        self.assertEqual([i for s in after for i in range(s.start, s.end)],
+                         list(range(len(p) - 1)))
+        self.assertAlmostEqual(sum(s.length for s in before),
+                               sum(s.length for s in after))
+
     def test_prefix_budget_and_degenerate_input(self):
         self.assertEqual(path_prefix([(0, 0), (.3, 0), (.6, 0)], .5), 2)
         self.assertEqual(split_segments([]), [])

@@ -264,13 +264,17 @@ class Trial:
         points = [position(p.pose) for p in path.poses]
         path.poses = path.poses[:path_prefix(points, self.args.max_length)]
         points = [position(p.pose) for p in path.poses]
-        segments = split_segments(points)
+        # The whole trial is already bounded to at most 2 m. Keep straight
+        # runs continuous; arbitrary 55 cm stops add braking/acceleration and
+        # repeated goal tolerances. Corners and reversals still split requests.
+        segments = split_segments(points, max_length=self.args.max_length)
         if not segments:
             raise RuntimeError('No usable path prefix')
         if any(math.dist(a, b) > .12 for a, b in zip(points, points[1:])):
             raise RuntimeError('Planner path is too sparse for this bounded trial')
         self.report['plan'] = {'points': points, 'length_m': sum(s.length for s in segments),
-                               'ranges': [vars(s) for s in segments]}
+                               'ranges': [vars(s) for s in segments],
+                               'straight_run_limit_m': self.args.max_length}
         self.preview.publish(path)
         print('PLAN ' + json.dumps(self.report['plan']), flush=True)
         if not self.args.execute:
@@ -422,6 +426,12 @@ class Trial:
                 self.spin(.05)
         self.spin(.5)
         self.report['odom_trajectory_m'] = self.odom_distance
+        if self.motion_started is not None:
+            self.report['motion_and_cleanup_seconds'] = time.monotonic() - self.motion_started
+        try:
+            self.report['final_map_pose'] = {'xy': self.pose(), 'yaw': self.heading()}
+        except Exception as exc:
+            self.report['final_map_pose_error'] = str(exc)
         self.report['final_states'] = {}
         for name in ['amcl', 'controller_server', 'planner_server', 'collision_monitor', 'bt_navigator']:
             try:
