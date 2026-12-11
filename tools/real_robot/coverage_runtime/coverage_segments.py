@@ -53,3 +53,17 @@ def path_prefix(points, max_length):
             return i
         length += edge
     return len(points)
+
+
+def trial_straight_limit(max_length, max_seconds, extended=False):
+    """Validate total run limits independently from the 22 s action budget.
+
+    Longer trials may contain more legs; each straight request stays at most
+    2 m, as in the short trial. Preview and execution use identical bounds.
+    """
+    distance_cap, time_cap = (8., 240.) if extended else (2., 60.)
+    if not (math.isfinite(max_length) and math.isfinite(max_seconds)
+            and .2 <= max_length <= distance_cap and 5 <= max_seconds <= time_cap):
+        raise ValueError(f'Require 0.2–{distance_cap:g} m travel budget and '
+                         f'5–{time_cap:g} s time limit')
+    return min(max_length, 2.)

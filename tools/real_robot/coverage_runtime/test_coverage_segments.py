@@ -1,7 +1,7 @@
 """Regression checks for close folds and ordered edge preservation."""
 import math
 import unittest
-from coverage_segments import split_segments, path_prefix
+from coverage_segments import split_segments, path_prefix, trial_straight_limit
 
 
 class SegmentationTest(unittest.TestCase):
@@ -44,6 +44,26 @@ class SegmentationTest(unittest.TestCase):
                          list(range(len(p) - 1)))
         self.assertAlmostEqual(sum(s.length for s in before),
                                sum(s.length for s in after))
+
+    def test_extended_total_keeps_independent_straight_limit(self):
+        limit = trial_straight_limit(8., 240., extended=True)
+        self.assertEqual(limit, 2.)
+        p = [(i * .05, 0) for i in range(161)]
+        segments = split_segments(p, max_length=limit)
+        self.assertEqual(len(segments), 4)
+        self.assertTrue(all(s.length <= 2. + 1e-9 for s in segments))
+        self.assertAlmostEqual(sum(s.length for s in segments), 8.)
+        self.assertEqual([i for s in segments for i in range(s.start, s.end)],
+                         list(range(len(p) - 1)))
+
+    def test_extended_mode_is_explicit_and_bounded(self):
+        self.assertEqual(trial_straight_limit(1.6, 50.), 1.6)
+        for distance, seconds, extended in [(3., 60., False), (2., 61., False),
+                (8.1, 240., True), (8., 241., True), (float('nan'), 60., True),
+                (2., float('inf'), True), (.1, 60., True)]:
+            with self.subTest(distance=distance, seconds=seconds, extended=extended):
+                with self.assertRaises(ValueError):
+                    trial_straight_limit(distance, seconds, extended)
 
     def test_prefix_budget_and_degenerate_input(self):
         self.assertEqual(path_prefix([(0, 0), (.3, 0), (.6, 0)], .5), 2)

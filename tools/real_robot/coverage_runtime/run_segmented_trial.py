@@ -31,7 +31,7 @@ from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import LaserScan, Imu
 from tf2_ros import Buffer, TransformListener
 
-from coverage_segments import split_segments, path_prefix
+from coverage_segments import split_segments, path_prefix, trial_straight_limit
 
 
 def position(pose):
@@ -45,6 +45,8 @@ def yaw(q):
 class Trial:
     def __init__(self, args):
         self.args = args
+        self.straight_limit = trial_straight_limit(
+            args.max_length, args.max_seconds, getattr(args, 'extended_run', False))
         self.node = rclpy.create_node('ordered_coverage_trial')
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer, self.node)
@@ -52,7 +54,8 @@ class Trial:
         self.report = {
             'started_at': datetime.now().astimezone().isoformat(),
             'limits': {'path_length_m': args.max_length, 'seconds': args.max_seconds,
-                       'odom_travel_m': args.max_length + .8},
+                       'odom_travel_m': args.max_length + .8,
+                       'straight_run_m': self.straight_limit, 'follow_action_seconds': 22},
             'execute': args.execute, 'motion_goal_sent': False, 'segments': []}
 
         self.handle = None
@@ -262,19 +265,23 @@ class Trial:
             raise RuntimeError('Planning failed: ' + str(result.result))
         path = result.result.path
         points = [position(p.pose) for p in path.poses]
+        full_length = sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+        full_count = len(points)
         path.poses = path.poses[:path_prefix(points, self.args.max_length)]
         points = [position(p.pose) for p in path.poses]
-        # The whole trial is already bounded to at most 2 m. Keep straight
-        # runs continuous; arbitrary 55 cm stops add braking/acceleration and
-        # repeated goal tolerances. Corners and reversals still split requests.
-        segments = split_segments(points, max_length=self.args.max_length)
+        # Extend total travel independently of each FollowPath action. Keep
+        # straight requests within 2 m and 22 s; split corners and reversals.
+        segments = split_segments(points, max_length=self.straight_limit)
         if not segments:
             raise RuntimeError('No usable path prefix')
         if any(math.dist(a, b) > .12 for a, b in zip(points, points[1:])):
             raise RuntimeError('Planner path is too sparse for this bounded trial')
         self.report['plan'] = {'points': points, 'length_m': sum(s.length for s in segments),
                                'ranges': [vars(s) for s in segments],
-                               'straight_run_limit_m': self.args.max_length}
+                               'straight_run_limit_m': self.straight_limit,
+                               'full_planner_length_m': full_length,
+                               'full_planner_points': full_count,
+                               'prefix_contains_full_plan': len(points) == full_count}
         self.preview.publish(path)
         print('PLAN ' + json.dumps(self.report['plan']), flush=True)
         if not self.args.execute:
@@ -457,13 +464,18 @@ def main():
     parser.add_argument('--goal-y', type=float, required=True)
     parser.add_argument('--max-length', type=float, default=1.6)
     parser.add_argument('--max-seconds', type=float, default=50.)
+    parser.add_argument('--extended-run', action='store_true',
+        help='Allow up to 8 m / 240 s total; each straight request stays <= 2 m plus one dense edge')
     parser.add_argument('--execute', action='store_true')
     parser.add_argument('--output', type=Path, default=Path('/tmp') /
         ('ordered-coverage-' + datetime.now().strftime('%Y%m%d-%H%M%S') + '.json'))
     args = parser.parse_args()
-    if not (math.isfinite(args.goal_x) and math.isfinite(args.goal_y) and
-            .2 <= args.max_length <= 2. and 5 <= args.max_seconds <= 60):
-        parser.error('Require finite goals, 0.2–2 m travel budget and 5–60 s time limit')
+    if not (math.isfinite(args.goal_x) and math.isfinite(args.goal_y)):
+        parser.error('Require finite goal coordinates')
+    try:
+        trial_straight_limit(args.max_length, args.max_seconds, args.extended_run)
+    except ValueError as exc:
+        parser.error(str(exc))
     # Keep ROS alive while finally cancels actions and pauses navigation.
     # rclpy's default SIGINT handler shuts the context down before cleanup.
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
