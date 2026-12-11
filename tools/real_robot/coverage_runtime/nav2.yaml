@@ -207,7 +207,7 @@ planner_server:
     - GridBased
     GridBased:
       plugin: snake_planner::SnakePlanner
-      line_spacing: 0.4
+      line_spacing: 0.35
       safety_margin: 0.08
       coverage_width: 0.5
       global_serpentine: true
