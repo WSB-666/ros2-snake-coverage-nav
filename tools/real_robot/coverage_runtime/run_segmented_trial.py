@@ -66,6 +66,9 @@ class Trial:
         self.odom_last = None
         self.odom_distance = 0.0
         self.stopped_at = None
+        self.map_trace = []
+        self.trace_errors = 0
+        self.trace_timer = self.node.create_timer(.1, self.sample_map_trace)
         self.preview = self.node.create_publisher(RosPath, '/coverage/short_trial_path',
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         for topic, msg in [('/scan', LaserScan), ('/mapping/scan', LaserScan),
@@ -82,6 +85,20 @@ class Trial:
                        'backup', 'drive_on_heading', 'spin']:
             self.node.create_subscription(GoalStatusArray, '/' + action + '/_action/status',
                 lambda m, a=action: self.statuses.update({a: m}), latched)
+
+    def sample_map_trace(self):
+        if self.motion_started is None:
+            return
+        try:
+            xy = self.pose()  # Reject stale TF; never refresh an acquisition stamp.
+            tr = self.buffer.lookup_transform('map', 'base_footprint', rclpy.time.Time())
+            stamp = tr.header.stamp.sec + tr.header.stamp.nanosec / 1e9
+            if self.map_trace and stamp == self.map_trace[-1]['tf_stamp']:
+                return
+            self.map_trace.append({'t': time.monotonic(), 'x': xy[0], 'y': xy[1],
+                                   'tf_stamp': stamp})
+        except Exception:
+            self.trace_errors += 1  # Motion's freshness gate handles the stop.
 
     def receive(self, topic, msg):
         now = time.monotonic()
@@ -282,6 +299,8 @@ class Trial:
                                'full_planner_length_m': full_length,
                                'full_planner_points': full_count,
                                'prefix_contains_full_plan': len(points) == full_count}
+        if getattr(self.args, 'require_full_plan', False) and len(points) != full_count:
+            raise RuntimeError('Full-plan test would truncate the route; preview with a larger bounded budget')
         self.preview.publish(path)
         print('PLAN ' + json.dumps(self.report['plan']), flush=True)
         if not self.args.execute:
@@ -296,6 +315,7 @@ class Trial:
         if math.dist(self.pose(), points[0]) > .12:
             raise RuntimeError('Robot moved since planning; request a new path')
         self.motion_started = time.monotonic()
+        self.sample_map_trace()
         for index, segment in enumerate(segments):
             self.check_budget()
             self.fresh()
@@ -432,6 +452,9 @@ class Trial:
                 self.zero.publish(Twist())
                 self.spin(.05)
         self.spin(.5)
+        self.trace_timer.cancel()
+        self.report['map_trace'] = self.map_trace
+        self.report['map_trace_tf_errors'] = self.trace_errors
         self.report['odom_trajectory_m'] = self.odom_distance
         if self.motion_started is not None:
             self.report['motion_and_cleanup_seconds'] = time.monotonic() - self.motion_started
@@ -466,6 +489,8 @@ def main():
     parser.add_argument('--max-seconds', type=float, default=50.)
     parser.add_argument('--extended-run', action='store_true',
         help='Allow up to 8 m / 240 s total; each straight request stays <= 2 m plus one dense edge')
+    parser.add_argument('--require-full-plan', action='store_true',
+        help='Refuse execution if the distance budget truncates the returned route')
     parser.add_argument('--execute', action='store_true')
     parser.add_argument('--output', type=Path, default=Path('/tmp') /
         ('ordered-coverage-' + datetime.now().strftime('%Y%m%d-%H%M%S') + '.json'))

@@ -192,3 +192,33 @@ python3 -m py_compile tools/real_robot/coverage_runtime/run_segmented_trial.py
 - 雷达、IMU、原始里程计最长到达间隔分别约 0.385、0.367、0.392 秒，未触发过期中止。退出后独立复查导航 inactive、AMCL active、无活动动作、原始线速度和角速度均为零；`/cmd_vel` 仅有 collision_monitor 发布者。
 
 此次完成的是规划器本次返回的剩余路线，不能直接推导整张地图的覆盖率。直线连续跟踪，转弯和段间复核仍会减速或停车；行程和位置误差均为车载估计。报告为厂家目录 `local_state/coverage/segmented_trial_20261211/extended_executed.json`，停车复核为 `extended_stationary_check.json`，同目录保留预览和执行脚本快照。
+
+
+## 整图覆盖率测量
+
+执行完成率和面积覆盖率分别记录。给规划请求一个与上次相差超过 0.1 米的新标识坐标，可以重新生成整图路线；该坐标用于现有规划器的进度重置，不等于最终行驶终点。先预览并确认 `prefix_contains_full_plan: true`，实跑时加 `--require-full-plan`，防止预算截短路线。这个入口仍保留单次动作和总行程、总时限保护。
+
+执行器以约 10 Hz 记录真实 `map→base_footprint` 变换得到的 `map_trace`，保留变换原时间 `tf_stamp`。TF 过期时不生成轨迹点；统计不跨越超过 0.5 秒的采样缺口，或明显不连续的位置变化进行插值。旧报告没有这类轨迹，不能直接用计划点冒充实际轨迹。
+
+`coverage_metrics.py` 和 `report_coverage.py` 使用冻结的 `/map` 快照计算本轮面积，不累计之前的行驶。范围为起点连通的已知空地（占用值 0–24）；障碍、未知格和其他空地分量不计入。静态安全中心区按全局模型半径 0.15 米、额外余量 0.08 米及规划器栅格余量估计；服务宽度向外扩展后与已知空地相交，形成该宽度的可服务区域。局部自由空间连通约束阻止覆盖圆穿过薄墙。该静态模型不替代运行时实时障碍检测。
+
+结果同时给出两个分母：可服务区域覆盖率，以及全部连通已知空地覆盖率；靠墙的安全余量排除面积单列。默认比较规划器名义宽度 0.50 米和全局导航圆形模型直径 0.30 米，两者都是模型参数，均不代表实测清扫宽度。面积只由观测轨迹累计，同一片区域重复经过不会重复加分；定位、地图和栅格分辨率误差仍会影响结果。
+
+```bash
+python3 tools/real_robot/coverage_runtime/report_coverage.py \
+  --run /absolute/path/full_executed.json \
+  --map /absolute/path/map_snapshot.json \
+  --output /absolute/path/coverage_result
+# 输出 coverage_result.json 和 coverage_result.png。
+python3 tools/real_robot/coverage_runtime/test_coverage_metrics.py
+```
+
+地图快照 JSON 含 `frame`、`width`、`height`、`resolution`、`origin`、`origin_yaw`、按 ROS 栅格顺序保存的 `data`。目前只接受轴对齐地图。图中绿色为已覆盖、黄色为漏扫、淡紫色为本模型排除的安全余量区；同时展示规划预测与本轮实际估算。
+
+### 2026-12-11 整图覆盖率实测
+
+冻结地图为 `MicroROS_V2/local_state/coverage/full_map_test_20261211/map_snapshot.json`。从当前位置重新规划得到 4.214 米、86 个路径点；两次实车尝试均启用完整路线检查和雷达新鲜度保护。第一次在行驶约 1.48 米后因 `/scan` 最长约 0.702 秒无更新停车；第二次行驶约 2.65 米后，`/scan`、`/imu`、`/odom_raw` 同时出现约 1.07–1.20 秒空档，再次安全停车。因此本次没有把路线完成率记为成功。
+
+第二次实际轨迹按 0.50 米名义覆盖宽度估算：可服务区域覆盖 **64.4%**（1.240/1.925 平方米），全部连通已知空地覆盖 **50.8%**（1.240/2.535 平方米）；按 0.30 米导航圆形模型直径估算：分别为 **55.9%**（0.810/1.450 平方米）和 **33.7%**（0.810/2.535 平方米）。这些是观测轨迹与静态地图模型的估算，不是实测清扫面积。图中黄色区域为尚未覆盖的可服务区域，淡紫色为靠边安全余量排除区。
+
+结果文件：`MicroROS_V2/local_state/coverage/full_map_test_20261211/retry_executed.json`、`retry_coverage.json` 和 `retry_coverage.png`。停车后的 10 秒复查显示 AMCL active、导航动作为空、速度为 0，雷达最长间隔 0.241 秒，说明停止后链路已恢复。整图测试当前的主要限制是运动过程中无线传感器数据会出现约 1 秒断流；继续扩大覆盖前应先处理该链路问题。
