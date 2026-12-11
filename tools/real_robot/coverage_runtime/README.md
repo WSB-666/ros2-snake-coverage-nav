@@ -1,6 +1,6 @@
 # 实车蛇形覆盖运行入口
 
-用于已保存地图上的 AMCL 定位、蛇形规划、MPPI 跟踪和防碰撞。需要先编译本仓库，以及厂家 `MicroROS_V2/mircoros_v2` 工作区；micro-ROS Agent 须已连接实车。默认 ROS_DOMAIN_ID 为 49，可通过 `ROBOT_DOMAIN_ID` 覆盖。
+用于已保存地图上的 AMCL 定位、蛇形规划、纯追踪控制和防碰撞。需要先编译本仓库，以及厂家 `MicroROS_V2/mircoros_v2` 工作区；micro-ROS Agent 须已连接实车。默认 ROS_DOMAIN_ID 为 49，可通过 `ROBOT_DOMAIN_ID` 覆盖。
 
 ## 启动
 
@@ -32,7 +32,7 @@ MAP=/absolute/path/map.yaml ./tools/real_robot/start-coverage.sh
 ## 文件与数据流
 
 - `bringup.launch.py`：统一启动原始时间校验、实车模型、EKF、AMCL 和导航节点。
-- `nav2.yaml`：实车覆盖配置，使用 MPPI 与本仓库的 `snake_planner::SnakePlanner`。保持 Nav2 自带的周期重规划和恢复行为树。
+- `nav2.yaml`：实车覆盖配置，使用 Nav2 Regulated Pure Pursuit 与本仓库的 `snake_planner::SnakePlanner`。保持 Nav2 自带的周期重规划和恢复行为树。
 - `verify_collision_timing.py`：隔离 DDS 域内调用真正的 Nav2 防碰撞节点，复现并验证时间同步问题。
 - `../sensor_time_guard.py`：已有时间校验器，拒收过期、异常或倒退的时间戳，保留原始采样时间。
 
@@ -40,7 +40,7 @@ MAP=/absolute/path/map.yaml ./tools/real_robot/start-coverage.sh
 /scan、/imu、/odom_raw → 时间校验 → /mapping/*
 /mapping/imu、/mapping/odom_raw → EKF → /odom、odom→base_footprint
 地图、/mapping/scan → AMCL → map→odom
-蛇形规划 → MPPI → /cmd_vel_nav → 速度平滑 → /cmd_vel_smoothed
+蛇形规划 → 纯追踪控制 → /cmd_vel_nav → 速度平滑 → /cmd_vel_smoothed
           → 防碰撞 → /coverage/test_cmd_vel（默认）或 /cmd_vel（motion:=true）
 ```
 
@@ -98,3 +98,50 @@ RViz 设定初始位姿后，实车域接受行驶目标，规划器生成 81 �
 - 结束后取消目标、发送零速度并暂停导航。再次检查控制器、规划器、行为树和防碰撞节点均为 inactive，原始里程计线速度及角速度为 0；AMCL 和 RViz 保留运行。
 
 完整试跑数据、规划点、速度及传感器记录、现场测试脚本、日志和停车检查保存在厂家目录 `local_state/coverage/short_trial_20261211/`。现场脚本位于该目录中，包含实际运动模式，使用前必须核对地图、定位与车辆状态。
+
+
+## 按顺序短测蛇形路线
+
+`run_segmented_trial.py` 在现有定位与导航栈上运行，不另起 Agent、建图或遥控器。开始前导航管理器应已暂停（各导航节点 inactive），AMCL 保持 active，激光与保存地图重合。导航正在运行时先取消目标，再暂停管理器：
+
+```bash
+source /opt/ros/jazzy/setup.bash
+export ROS_DOMAIN_ID=49 ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
+unset ROS_LOCALHOST_ONLY
+ros2 service call /lifecycle_manager_navigation/manage_nodes nav2_msgs/srv/ManageLifecycleNodes '{command: 1}'
+
+# 默认只规划预览；示例坐标属于本次现场地图，换地图需改成可达目标。
+python3 tools/real_robot/coverage_runtime/run_segmented_trial.py \
+  --goal-x -0.95 --goal-y -1.19 --max-length 1.2
+
+# 实际行驶需要现有启动会话已使用 motion:=true。
+python3 tools/real_robot/coverage_runtime/run_segmented_trial.py \
+  --goal-x -0.95 --goal-y -1.19 --max-length 1.2 --max-seconds 60 --execute
+```
+
+预览和实跑各自重新规划，现场传感器更新可能使路线不同。脚本把密集路径在急转弯、折返和约 0.55 米处拆段，保留顺序；方向偏差超过 0.35 弧度时先调用带碰撞检查的 Nav2 Spin。每段返回成功后还等待 0.7 秒并复核地图坐标误差（不超过 0.10 米），未通过就停车。仅当整段所有点均在当前位置 0.08 米内时才省略该短段，不按“终点很近”跳过整条折返。
+
+本配置已将跟踪控制器从 MPPI 改为 Regulated Pure Pursuit：目标速度 0.15 米/秒，接近目标时的最低规划速度 0.05 米/秒，保留速度调节、控制器碰撞预测、速度平滑和下游防碰撞停车。最低规划速度不强制电机输出，碰撞保护仍可把速度降到零。到达容差为 0.08 米且每次重新核对位置，进度判定为 10 秒内移动至少 0.10 米。显式转向与短段跟踪用于避免方向相反时倒车绕行，以及相邻折返段被一次到达判定略过。
+
+单次规划前缀允许 0.2–2 米、总运动时限 5–60 秒；每个 FollowPath 最长 22 秒，每次 Spin 最长约 16 秒，原始里程计累计行程上限为前缀预算加 0.8 米。传感器过期、定位过期、安全链持续停车、动作失败或独立到达复核失败均中止；退出时取消动作、发送零速度、暂停导航并保存 JSON。报告含规划点、逐段结果、转向结果、原始速度和传感器记录。只有 `ordered_prefix_completed: true` 才表示此次前缀通过；它不能证明整张地图已经覆盖。保留的整图 Nav2 Goal 入口没有这套逐段独立验收。
+
+回归检查：
+
+```bash
+python3 tools/real_robot/coverage_runtime/test_coverage_segments.py
+python3 -m py_compile tools/real_robot/coverage_runtime/run_segmented_trial.py
+```
+
+
+### 2026-12-11 分段实测结果
+
+早期 MPPI 分段试跑中，独立位置检查拦截了一次提前成功（误差约 14 厘米）；另一次成功通过两段直线，在短横段因微小纠偏速度无法推进而失败。把终点朝向评分的作用距离缩小后仍失败，故未保留该参数尝试。局部障碍地图检查中，失败目标为自由单元，附近高代价边界约 0.41 米远，未发现该目标被占据。
+
+换用纯追踪控制器后，还观察到静止时连续输出 0.075 弧度/秒、车轮不转的问题。调整控制器角加速度限制至 6.0 后，后级速度平滑仍按原来的 1.5 弧度/秒² 加速。最终一次短测通过：
+
+- 规划前缀约 1.174 米，约 32.77 秒内完成；原始里程计累计轨迹约 1.063 米，这是车载估计，没有外部轮迹测量。
+- 四个实际跟踪段均按顺序返回成功并通过独立位置复核，终点误差依次为 6.53、6.48、6.56、6.13 厘米。另一个 5 厘米连接段的所有点已在当前位置 8 厘米内，按规则省略。
+- 两次显式转向均成功；该次电机话题最大线速度约 0.143 米/秒、最大角速度 0.6 弧度/秒。雷达、IMU、原始里程计最长到达间隔分别约 0.202、0.121、0.143 秒。
+- 结束后复查导航节点 inactive、AMCL active，原始里程计线速度和角速度均为零。定位与 RViz 保留运行。另对预览进程发送 SIGINT，验证了中断后仍能保存报告、返回失败状态且不发送运动目标。
+
+此次验证了短前缀按序跟踪和转弯，未验证整图覆盖率、不同场地适应性或长期定位精度。完整失败与成功报告、最终配置、日志和停车检查保存在厂家目录 `local_state/coverage/segmented_trial_20261211/`，成功报告为 `pure_pursuit_turn_start.json`。到达误差属于 AMCL/里程计估计，不能当作外部实测精度。
