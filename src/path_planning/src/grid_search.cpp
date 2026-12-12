@@ -84,22 +84,121 @@ std::vector<int> CoverageGrid::shortestPath(int start, int goal, const Check & c
   return {};
 }
 
-std::vector<int> CoverageGrid::repairRoute(int start, const std::vector<int> & remaining,
-  const Check & check) const
+std::vector<int> CoverageGrid::transitPath(int start, int goal,
+  const std::vector<uint8_t> & lanes, int incoming, int outgoing, const Check & check) const
 {
-  if (!free(start)) {return {};}
+  if (lanes.size() != blocked_.size()) {throw std::invalid_argument("Invalid transit lane mask");}
+  const auto shortest = shortestPath(start, goal, check);
+  if (shortest.size() < 2) {return shortest;}
+  // Heading is part of the search state: a turn has a cost independent of the
+  // number of grid samples. Cardinal moves favor clear, straight aisle transfers.
+  constexpr int dx[4] = {1, 0, -1, 0}, dy[4] = {0, 1, 0, -1};
+  const auto heading = [&](int from, int to) {
+      if (!free(from) || !free(to) || from == to) {return -1;}
+      const int x = to % width_ - from % width_, y = to / width_ - from / width_;
+      return std::abs(x) >= std::abs(y) ? (x >= 0 ? 0 : 2) : (y >= 0 ? 1 : 3);
+    };
+  const int first_heading = heading(incoming, start), last_heading = heading(goal, outgoing);
+  const auto turnCost = [](int a, int b) {
+      if (a < 0 || b < 0) {return 0.0;}
+      const int d = std::abs(a - b);
+      return 0.25 * std::min(d, 4 - d);
+    };
+  const auto heuristic = [&](int c) {
+      return (std::abs(c % width_ - goal % width_) +
+             std::abs(c / width_ - goal / width_)) * resolution_;
+    };
+  using Entry = std::pair<double, int>;
+  std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> open;
+  std::vector<double> cost(blocked_.size() * 4, std::numeric_limits<double>::infinity());
+  std::vector<int> parent(cost.size(), -1);
+  for (int d = 0; d < 4; ++d) {
+    const int state = start * 4 + d;
+    cost[state] = turnCost(first_heading, d);
+    open.emplace(cost[state] + heuristic(start), state);
+  }
+  int finish = -1;
+  double best = std::numeric_limits<double>::infinity();
+  size_t iterations = 0;
+  while (!open.empty()) {
+    if ((iterations++ % 256) == 0 && check) {check();}
+    const auto [estimate, state] = open.top();open.pop();
+    if (estimate >= best) {break;}
+    const int current = state / 4, previous_heading = state % 4;
+    if (estimate > cost[state] + heuristic(current) + 1e-9) {continue;}
+    if (current == goal) {
+      const double total = cost[state] + turnCost(previous_heading, last_heading);
+      if (total < best) {best = total;finish = state;}
+      continue;
+    }
+    const int x = current % width_, y = current / width_;
+    for (int d = 0; d < 4; ++d) {
+      const int nx = x + dx[d], ny = y + dy[d];
+      if (nx < 0 || nx >= width_ || ny < 0 || ny >= height_) {continue;}
+      const int next = ny * width_ + nx;
+      if (!adjacent(current, next)) {continue;}
+      // Staying on an established lane or next to the SAFE mask boundary is a
+      // soft preference. Neither raw yellow cost nor red inscribed cells relax
+      // the footprint collision mask used by every edge above.
+      const bool frontier = !free(next - 1) || !free(next + 1) ||
+        !free(next - width_) || !free(next + width_);
+      const double step = resolution_ * (lanes[next] || frontier ? 1.0 : 1.6);
+      const double candidate = cost[state] + step + turnCost(previous_heading, d);
+      const int successor = next * 4 + d;
+      if (candidate < cost[successor]) {
+        cost[successor] = candidate;parent[successor] = state;
+        open.emplace(candidate + heuristic(next), successor);
+      }
+    }
+  }
+  if (finish < 0) {return shortest;}
+  std::vector<int> path;
+  for (int state = finish; state >= 0; state = parent[state]) {path.push_back(state / 4);}
+  std::reverse(path.begin(), path.end());
+  const auto length = [&](const std::vector<int> & cells) {
+      double result = 0;
+      for (size_t i = 1; i < cells.size(); ++i) {
+        result += std::hypot(cells[i] % width_ - cells[i - 1] % width_,
+          cells[i] / width_ - cells[i - 1] / width_) * resolution_;
+      }
+      return result;
+    };
+  // Preferences must not cause an arbitrarily long wall-following detour.
+  return length(path) <= 1.5 * length(shortest) + 0.30 ? path : shortest;
+}
+
+std::vector<int> CoverageGrid::repairRoute(int start, const std::vector<int> & remaining,
+  const Check & check, std::vector<int> * deferred) const
+{
+  if (deferred) {deferred->clear();}
+  if (!free(start)) {
+    if (deferred) {*deferred = remaining;}
+    return {};
+  }
   std::vector<int> repaired{start};
+  std::vector<uint8_t> lanes(blocked_.size(), 0);
+  for (int c : remaining) {if (free(c)) {lanes[c] = 1;}}
   for (size_t i = 0; i < remaining.size(); ++i) {
     if ((i % 256) == 0 && check) {check();}
     const int cell = remaining[i];
-    if (!free(cell) || cell == repaired.back()) {continue;}
+    if (!free(cell)) {
+      if (deferred) {deferred->push_back(cell);}
+      continue;
+    }
+    if (cell == repaired.back()) {continue;}
     if (adjacent(repaired.back(), cell)) {
       repaired.push_back(cell);
     } else {
-      const auto connector = shortestPath(repaired.back(), cell, check);
-      // A newly closed doorway can make a later scan region unreachable. Let
-      // the caller rebuild the reachable tasks instead of outputting a jump.
-      if (connector.empty()) {return {};}
+      const auto connector = transitPath(repaired.back(), cell, lanes,
+        repaired.size() > 1 ? repaired[repaired.size() - 2] : -1,
+        i + 1 < remaining.size() ? remaining[i + 1] : -1, check);
+      // A closed doorway defers the unreachable suffix when a ledger is
+      // provided; legacy callers can rebuild instead. Never output a jump.
+      if (connector.empty()) {
+        if (!deferred) {return {};}
+        deferred->insert(deferred->end(), remaining.begin() + i, remaining.end());
+        return repaired;
+      }
       repaired.insert(repaired.end(), connector.begin() + 1, connector.end());
     }
   }

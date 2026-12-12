@@ -50,8 +50,10 @@ private:
   double line_spacing_ = 0.5;
   double safety_margin_ = 0.08;
   double coverage_width_ = 0.5;
-  bool horizontal_snake_ = true;
-  bool boundary_pass_ = true;
+  bool horizontal_snake_ = false;
+  bool global_serpentine_ = true;
+  bool align_with_entry_ = false;
+  bool boundary_pass_ = false;
   int max_index_advance_ = 30;
 
   bool has_last_goal_ = false;
@@ -59,6 +61,7 @@ private:
   size_t cursor_ = 0;
   std::vector<int> route_;
   std::vector<uint8_t> covered_;
+  std::vector<int> deferred_;
   unsigned int width_ = 0, height_ = 0;
   double resolution_ = 0.0, origin_x_ = 0.0, origin_y_ = 0.0;
   double previous_x_ = 0.0, previous_y_ = 0.0;

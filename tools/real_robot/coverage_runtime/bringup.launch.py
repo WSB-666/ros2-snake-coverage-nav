@@ -76,7 +76,7 @@ def nodes(context):
                  'autostart': True, 'use_sim_time': False, 'node_names': nav_nodes,
              }], condition=navigation, output='screen'),
         Node(package='rviz2', executable='rviz2', name='rviz2',
-             arguments=['-d', str(Path(get_package_share_directory('nav2_bringup')) / 'rviz/nav2_default_view.rviz')],
+             arguments=['-d', str(HERE / 'coverage.rviz')],
              parameters=[{'use_sim_time': False}], condition=IfCondition(LaunchConfiguration('rviz')), output='screen'),
     ])
     print(f'覆盖速度输出：{output}；定位后才可请求路线。')

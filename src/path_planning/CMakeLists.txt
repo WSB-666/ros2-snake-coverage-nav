@@ -24,6 +24,7 @@ set(coverage_sources
   src/coverage_grid.cpp
   src/grid_search.cpp
   src/coverage_route.cpp
+  src/coverage_boundary.cpp
 )
 
 add_library(snake_planner SHARED src/snake_planner.cpp ${coverage_sources})

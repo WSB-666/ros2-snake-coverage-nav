@@ -32,6 +32,8 @@ void SnakePlanner::configure(
   parameter("safety_margin", safety_margin_);
   parameter("coverage_width", coverage_width_);
   parameter("horizontal_snake", horizontal_snake_);
+  parameter("global_serpentine", global_serpentine_);
+  parameter("align_with_entry", align_with_entry_);
   parameter("boundary_pass", boundary_pass_);
   parameter("max_index_advance", max_index_advance_);
   if (!std::isfinite(line_spacing_) || line_spacing_ <= 0 ||
@@ -49,7 +51,7 @@ void SnakePlanner::configure(
 
 void SnakePlanner::cleanup()
 {
-  route_.clear();covered_.clear();cursor_ = 0;has_last_goal_ = false;
+  route_.clear();covered_.clear();deferred_.clear();cursor_ = 0;has_last_goal_ = false;
   has_previous_position_ = false;width_ = height_ = 0;
 }
 void SnakePlanner::activate() {}
@@ -102,7 +104,7 @@ nav_msgs::msg::Path SnakePlanner::createPlan(
   const bool geometry_changed = width != width_ || height != height_ ||
     resolution != resolution_ || ox != origin_x_ || oy != origin_y_;
   if (geometry_changed || !has_last_goal_ || std::hypot(gx - last_goal_x_, gy - last_goal_y_) > 0.1) {
-    route_.clear();cursor_ = 0;covered_.assign(costs.size(), 0);has_previous_position_ = false;
+    route_.clear();deferred_.clear();cursor_ = 0;covered_.assign(costs.size(), 0);has_previous_position_ = false;
     width_ = width;height_ = height;resolution_ = resolution;origin_x_ = ox;origin_y_ = oy;
     last_goal_x_ = gx;last_goal_y_ = gy;has_last_goal_ = true;
   }
@@ -167,6 +169,7 @@ nav_msgs::msg::Path SnakePlanner::createPlan(
     const size_t end = std::min(route_.size(), cursor_ + static_cast<size_t>(max_index_advance_) + 1);
     size_t nearest = cursor_;
     for (size_t i = cursor_; i < end; ++i) {
+      if (i > cursor_ && travel <= 1e-6) {break;}
       if (i > cursor_) {
         const auto previous = position(route_[i - 1]);
         const auto current = position(route_[i]);
@@ -181,7 +184,9 @@ nav_msgs::msg::Path SnakePlanner::createPlan(
       if ((i % 256) == 0) {check();}
       if (!grid.free(route_[i]) || (i > cursor_ && !grid.adjacent(route_[i - 1], route_[i]))) {
         const std::vector<int> remaining(route_.begin() + cursor_, route_.end());
-        route_ = grid.repairRoute(planning_start, remaining, check);
+        std::vector<int> postponed;
+        route_ = grid.repairRoute(planning_start, remaining, check, &postponed);
+        deferred_.insert(deferred_.end(), postponed.begin(), postponed.end());
         cursor_ = 0;
         if (!route_.empty()) {
           RCLCPP_INFO(node_->get_logger(), "Repaired remaining route around updated obstacles: %zu cells", route_.size());
@@ -191,18 +196,50 @@ nav_msgs::msg::Path SnakePlanner::createPlan(
     }
   }
   if (route_.empty()) {
-    route_ = grid.coverageRoute(planning_start, line_spacing_, horizontal_snake_, covered_, check,
-      boundary_pass_);
+    const auto & q = start.pose.orientation;
+    const double entry_yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y),
+      1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+    // Choose once when constructing a route; periodic replans retain its order.
+    const bool horizontal = align_with_entry_ ?
+      std::abs(std::cos(entry_yaw)) >= std::abs(std::sin(entry_yaw)) : horizontal_snake_;
+    const double scan_yaw = align_with_entry_ ? entry_yaw : std::numeric_limits<double>::quiet_NaN();
+    route_ = global_serpentine_ ?
+      grid.globalSnakeRoute(planning_start, line_spacing_, horizontal, covered_, check, scan_yaw) :
+      grid.coverageRoute(planning_start, line_spacing_, horizontal, covered_, check, boundary_pass_, scan_yaw);
     cursor_ = 0;
     RCLCPP_INFO(node_->get_logger(), "Generated collision-checked coverage route: %zu cells", route_.size());
   }
   if (route_.empty()) {throw nav2_core::NoValidPathCouldBeFound("No reachable coverage route");}
+  const size_t restore_window = static_cast<size_t>(std::ceil(
+    std::max(line_spacing_, coverage_width_) / resolution)) + 1;
+  if (!deferred_.empty() && route_.size() - cursor_ <= restore_window) {
+    // Restore only near the end of executable work. Flickering obstacles must
+    // not append a new return trip to the full plan on every costmap update.
+    // A repair may postpone tasks, but only observed cleaning can retire them.
+    // Keep their order, remove duplicates/already scheduled cells, and append
+    // newly accessible work after the current sweep rather than interrupt it.
+    std::vector<uint8_t> scheduled(costs.size(), 0);
+    for (size_t i = cursor_; i < route_.size(); ++i) {scheduled[route_[i]] = 1;}
+    std::vector<int> pending;
+    for (int cell : deferred_) {
+      if (!covered_[cell] && !scheduled[cell]) {
+        pending.push_back(cell);scheduled[cell] = 1;
+      }
+    }
+    const auto restored = grid.repairRoute(route_.back(), pending, check, &deferred_);
+    if (restored.size() > 1) {
+      route_.insert(route_.end(), restored.begin() + 1, restored.end());
+      RCLCPP_INFO(node_->get_logger(), "Restored postponed coverage: %zu route cells, %zu still blocked",
+        restored.size() - 1, deferred_.size());
+    }
+  }
   // Bypass a short dogleg inside the nominal swept area. Each shortcut is
   // collision checked; the radius is strictly less than scan-line spacing.
   double arc = 0.0;
   const double near_radius = std::min(coverage_width_ * 0.5, line_spacing_ * 0.49);
   size_t forward = cursor_;
   for (size_t i = cursor_; i < route_.size(); ++i) {
+    if (i > cursor_ && travel <= 1e-6) {break;}
     if (i > cursor_) {
       const auto previous = position(route_[i - 1]);
       const auto current = position(route_[i]);
@@ -217,9 +254,17 @@ nav_msgs::msg::Path SnakePlanner::createPlan(
     }
   }
   cursor_ = forward;
+  if (cursor_ + 1 == route_.size() && !deferred_.empty()) {
+    const auto end = position(route_.back());
+    if (std::hypot(sx - end.first, sy - end.second) <= coverage_width_ * 0.5) {
+      throw nav2_core::NoValidPathCouldBeFound(
+        "Coverage incomplete: postponed targets are still blocked; retry after clearance");
+    }
+  }
   auto connector = grid.linePath(planning_start, route_[cursor_]);
   if (connector.empty()) {connector = grid.shortestPath(planning_start, route_[cursor_], check);}
   if (connector.empty()) {
+    deferred_.insert(deferred_.end(), route_.begin() + cursor_, route_.end());
     route_.clear();cursor_ = 0;
     throw nav2_core::NoValidPathCouldBeFound("Coverage route is no longer reachable; retry after map update");
   }
