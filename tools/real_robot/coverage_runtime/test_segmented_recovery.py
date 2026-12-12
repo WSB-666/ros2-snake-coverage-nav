@@ -17,6 +17,8 @@ from geometry_msgs.msg import PoseStamped, Twist, TransformStamped
 from nav_msgs.msg import Path
 from nav2_msgs.msg import CollisionMonitorState
 from sensor_msgs.msg import LaserScan
+from action_msgs.msg import GoalInfo
+from unique_identifier_msgs.msg import UUID
 
 
 def future(result):
@@ -160,6 +162,31 @@ class RecoveryOrchestrationTest(unittest.TestCase):
         self.assertEqual(calls, [cancel, pending])
         self.assertIsNone(self.t.handle)
         self.assertIsNone(self.t.motion_future)
+
+    def test_cancel_matches_actual_ros_uuid_arrays(self):
+        for matching in [True, False]:
+            with self.subTest(matching=matching):
+                goal_id = UUID(uuid=list(range(16)))
+                acknowledged = GoalInfo(goal_id=UUID(
+                    uuid=list(range(16)) if matching else [0]*16))
+                self.t.motion_future = pending = Future()
+                response = NS(return_code=0, goals_canceling=[acknowledged])
+                self.t.handle = NS(accepted=True, goal_id=goal_id,
+                                   cancel_goal_async=lambda: future(response))
+                def wait(f, window, seconds=3.):
+                    if f is pending:
+                        pending.set_result(NS(status=5))
+                    return f.result()
+                self.t.recovery_wait = wait
+                if matching:
+                    self.t.cancel_for_recovery(RecoveryWindow(0.))
+                    self.assertIsNone(self.t.handle)
+                    self.assertIsNone(self.t.motion_future)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'not acknowledged'):
+                        self.t.cancel_for_recovery(RecoveryWindow(0.))
+                    self.assertIsNotNone(self.t.handle)
+                    self.assertFalse(pending.done())
 
     def test_rejected_cancel_uncertain_state_and_aborted_action_cannot_retry(self):
         for mode in ['wrong_id', 'cancel_rejected', 'no_result', 'aborted']:

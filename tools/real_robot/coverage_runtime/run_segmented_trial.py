@@ -420,7 +420,8 @@ class Trial:
             raise RuntimeError('Motion goal state is uncertain; no retry allowed')
         if not self.motion_future.done():
             response = self.recovery_wait(self.handle.cancel_goal_async(), window)
-            matching = any(g.goal_id.uuid == self.handle.goal_id.uuid for g in response.goals_canceling)
+            matching = any(bytes(g.goal_id.uuid) == bytes(self.handle.goal_id.uuid)
+                           for g in response.goals_canceling)
             # A result can race with the cancel response. It must still be terminal.
             if not self.motion_future.done() and (response.return_code != 0 or not matching):
                 raise RuntimeError('Motion cancellation was not acknowledged; no retry allowed')
