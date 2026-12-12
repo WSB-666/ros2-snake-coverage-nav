@@ -242,6 +242,21 @@ class RecoveryOrchestrationTest(unittest.TestCase):
             msg = publisher.publish.call_args.args[0]
             self.assertEqual(msg.linear.x + msg.angular.z, 0.)
 
+    def test_busy_recovery_callbacks_cannot_flood_stop_commands(self):
+        sent = []
+        self.t.zero.publish.side_effect = lambda msg: sent.append(self.clock)
+        def ready_callback(node, timeout_sec):
+            self.clock += .0001
+        window = RecoveryWindow(0.)
+        with patch.object(rt.rclpy, 'spin_once', ready_callback):
+            for _ in range(10000):
+                rt.Trial.recovery_tick(self.t, window)
+        self.assertEqual(sent[0], 0.)
+        self.assertGreaterEqual(len(sent), 19)
+        self.assertLessEqual(len(sent), 21)
+        self.assertTrue(all(.05 <= b-a < .051 for a,b in zip(sent, sent[1:])))
+        self.assertEqual(self.t.stop_input.publish.call_count, len(sent))
+
     def test_new_motion_action_or_motor_publisher_prevents_resume(self):
         self.t.statuses = {'spin': NS(status_list=[NS(status=2)])}
         with self.assertRaisesRegex(RuntimeError, 'Action still active'):

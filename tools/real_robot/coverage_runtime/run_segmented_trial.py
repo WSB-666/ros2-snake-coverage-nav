@@ -68,6 +68,7 @@ class Trial:
         self.managed = False
         self.zero = None
         self.stop_input = None
+        self.last_stop_publish = float('-inf')
         self.motion_started = None
         self.odom_origin = None
         self.odom_last = None
@@ -380,6 +381,12 @@ class Trial:
         self.checkpoint = self.snapshot()
 
     def publish_stop(self):
+        # spin_once can return immediately for our own subscribed zero command.
+        # Bound both publishers to 20 Hz even when the callback queue is busy.
+        now = time.monotonic()
+        if now - getattr(self, 'last_stop_publish', float('-inf')) < .05:
+            return
+        self.last_stop_publish = now
         if self.zero:
             self.zero.publish(Twist())
         if self.stop_input:
