@@ -25,7 +25,7 @@ MAP=/absolute/path/map.yaml ./tools/real_robot/start-coverage.sh
 ./tools/real_robot/start-coverage.sh motion:=true
 ```
 
-重新确认定位后再发送目标。此时速度输出到 `/cmd_vel`。用 `Ctrl+C` 结束会话；无需电脑遥控器。脚本使用文件锁，避免本入口重复启动。
+重新确认定位并暂停导航后，使用下面的分段试跑 `--execute`。只有试跑程序会向 `/cmd_vel` 发布：接受运动动作后才放行，动作结束、异常或取消时先关输出再停车。此模式下 RViz 的 Nav2 Goal 不会驱动车体。脚本使用文件锁，避免本入口重复启动。
 
 本机厂家目录下的 `start-coverage.sh` 已转发到仓库中的这个入口。其他建图、导航脚本不受该入口管理，运行前应先退出那些会话，避免重复发布 TF 或速度。
 
@@ -41,7 +41,8 @@ MAP=/absolute/path/map.yaml ./tools/real_robot/start-coverage.sh
 /mapping/imu、/mapping/odom_raw → EKF → /odom、odom→base_footprint
 地图、/mapping/scan → AMCL → map→odom
 蛇形规划 → 纯追踪控制 → /cmd_vel_nav → 速度平滑 → /cmd_vel_smoothed
-          → 防碰撞 → /coverage/test_cmd_vel（默认）或 /cmd_vel（motion:=true）
+          → 防碰撞 → /coverage/test_cmd_vel（默认）
+                    → /coverage/guarded_cmd_vel（motion:=true）→ 分段试跑的停车锁 → /cmd_vel
 ```
 
 坐标变换各有一个发布者：EKF 发布 `odom→base_footprint`，AMCL 发布 `map→odom`，robot_state_publisher 发布实车传感器外参。EKF 用测得速度预测到当前时刻。启动链路不再运行修改激光时间的 `scan_time_sync.py`，也不运行两个重发旧位姿、填写未来时间的 TF 中继。
@@ -155,7 +156,7 @@ python3 tools/real_robot/coverage_runtime/run_segmented_trial.py \
 
 本配置已将跟踪控制器从 MPPI 改为 Regulated Pure Pursuit：目标速度 0.15 米/秒，接近目标时的最低规划速度 0.05 米/秒，保留速度调节、控制器碰撞预测、速度平滑和下游防碰撞停车。最低规划速度不强制电机输出，碰撞保护仍可把速度降到零。到达容差为 0.08 米且每次重新核对位置，进度判定为 10 秒内移动至少 0.10 米。显式转向与短段跟踪用于避免方向相反时倒车绕行，以及相邻折返段被一次到达判定略过。
 
-默认单次规划前缀允许 0.2–2 米、总运动时限 5–60 秒；显式添加 `--extended-run` 后，总前缀可扩大至 8 米、总时限可扩大至 240 秒，每个直线请求仍保留独立长度和时间限制；每个 FollowPath 最长 22 秒，每次 Spin 最长约 16 秒，原始里程计累计行程上限为前缀预算加 0.8 米。传感器过期、定位过期、安全链持续停车、动作失败或独立到达复核失败均中止；退出时取消动作、发送零速度、暂停导航并保存 JSON。报告含规划点、逐段结果、转向结果、原始速度和传感器记录。只有 `ordered_prefix_completed: true` 才表示此次前缀通过；它不能证明整张地图已经覆盖。保留的整图 Nav2 Goal 入口没有这套逐段独立验收。
+默认单次规划前缀允许 0.2–2 米、总运动时限 5–60 秒；显式添加 `--extended-run` 后，总前缀可扩大至 8 米、总时限可扩大至 240 秒，每个直线请求仍保留独立长度和时间限制；每个 FollowPath 最长 22 秒，每次 Spin 最长约 16 秒，原始里程计累计行程上限为前缀预算加 0.8 米。传感器过期、定位过期、安全链持续停车、动作失败或独立到达复核失败均中止；退出时先关闭停车锁并发零速度，再取消动作、暂停导航并保存 JSON。停车锁运行在电脑上，无法保证 Wi-Fi 掉线时车体收到停车指令。报告含规划点、逐段结果、转向结果、原始速度和传感器记录。只有 `ordered_prefix_completed: true` 才表示此次前缀通过；它不能证明整张地图已经覆盖。保留的整图 Nav2 Goal 入口没有这套逐段独立验收。
 
 回归检查：
 

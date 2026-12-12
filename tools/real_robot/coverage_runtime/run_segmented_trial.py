@@ -2,7 +2,7 @@
 """Bounded ordered FollowPath trial on an already running, localized Nav2 stack.
 
 Preview is the default. --execute enables physical motion only when the existing
-collision monitor outputs /cmd_vel. Short sensor stalls are canceled, stopped, and retried at most twice after
+collision monitor routes through the trial motor gate. Short sensor stalls are canceled, stopped, and retried at most twice after
 verified recovery. No sensor timestamps or collision settings are changed. The stack is paused at exit; localization remains running.
 """
 import argparse
@@ -31,6 +31,7 @@ from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import LaserScan, Imu
 from tf2_ros import Buffer, TransformListener, TransformException
 
+from motor_gate import GUARDED_VELOCITY_TOPIC, MotorGate
 from coverage_segments import split_segments, path_prefix, trial_straight_limit
 from coverage_recovery import (FreshnessError, RecoveryWindow, check_localization,
                                remaining_polyline)
@@ -67,6 +68,7 @@ class Trial:
         self.checkpoint = None
         self.managed = False
         self.zero = None
+        self.motor_gate = None
         self.stop_input = None
         self.last_stop_publish = float('-inf')
         self.motion_started = None
@@ -220,7 +222,7 @@ class Trial:
     def verify_collision_config(response):
         values = response.values
         try:
-            valid = (len(values) == 7 and values[0].string_value == '/cmd_vel'
+            valid = (len(values) == 7 and values[0].string_value == GUARDED_VELOCITY_TOPIC
                 and json.loads(values[1].string_value) ==
                     [[.20, .16], [.20, -.16], [-.16, -.16], [-.16, .16]]
                 and values[2].integer_value == 3 and values[3].string_value == 'stop'
@@ -284,18 +286,20 @@ class Trial:
         if self.state('controller_server') != 'inactive':
             raise RuntimeError('Pause navigation before starting this trial')
         if self.args.execute:
-            request = GetParameters.Request(names=['cmd_vel_out_topic'])
-            response = self.service(GetParameters, '/collision_monitor/get_parameters', request)
-            if not response.values or response.values[0].string_value != '/cmd_vel':
-                raise RuntimeError('Existing stack is not configured for physical motion')
-            pubs = self.node.get_publishers_info_by_topic('/cmd_vel')
-            if len(pubs) != 1 or pubs[0].node_name != 'collision_monitor':
+            response = self.service(GetParameters, '/collision_monitor/get_parameters',
+                self.collision_config_request())
+            self.verify_collision_config(response)
+            if self.node.get_publishers_info_by_topic('/cmd_vel'):
                 raise RuntimeError('Unexpected motor command publishers')
             self.configure_goal_tolerance()
             self.zero = self.node.create_publisher(Twist, '/cmd_vel', 10)
+            self.motor_gate = MotorGate(self.zero.publish)
+            self.node.create_subscription(Twist, GUARDED_VELOCITY_TOPIC, self.motor_gate.receive, 1)
             self.stop_input = self.node.create_publisher(Twist, '/cmd_vel_nav', 10)
         self.managed = True
         self.manage(2)
+        if self.args.execute:
+            self.verify_velocity_ownership()
         planner = ActionClient(self.node, ComputePathToPose, '/compute_path_to_pose')
         if not planner.wait_for_server(timeout_sec=5):
             raise RuntimeError('Planner unavailable')
@@ -379,6 +383,17 @@ class Trial:
 
     def remember_pose(self):
         self.checkpoint = self.snapshot()
+
+    def verify_velocity_ownership(self):
+        motor = self.node.get_publishers_info_by_topic('/cmd_vel')
+        guarded = self.node.get_publishers_info_by_topic(GUARDED_VELOCITY_TOPIC)
+        if ([p.node_name for p in motor] != [self.node.get_name()] or
+                [p.node_name for p in guarded] != ['collision_monitor']):
+            raise RuntimeError('Motor command ownership changed or the collision monitor bypasses the gate')
+
+    def close_motor_gate(self):
+        if self.motor_gate is not None:
+            self.motor_gate.close()
 
     def publish_stop(self):
         # spin_once can return immediately for our own subscribed zero command.
@@ -479,6 +494,7 @@ class Trial:
     def recover(self, exc, record, original):
         event = {'segment_index': record['index'], 'reason': str(exc),
                  'started': time.monotonic(), 'outcome': 'stopped'}
+        self.close_motor_gate()
         self.publish_stop()
         if len(self.report['recoveries']) >= 2:
             raise RuntimeError('Sensor recovery retry limit reached') from exc
@@ -528,10 +544,7 @@ class Trial:
             for name, statuses in self.statuses.items():
                 if any(s.status in (1, 2, 3) for s in statuses.status_list):
                     raise RuntimeError('Action still active after recovery cancellation: ' + name)
-            pubs = self.node.get_publishers_info_by_topic('/cmd_vel')
-            if (len(pubs) != 2 or {p.node_name for p in pubs} !=
-                    {'collision_monitor', self.node.get_name()}):
-                raise RuntimeError('Motor command ownership changed during recovery')
+            self.verify_velocity_ownership()
             # Do not release the stop on an observation that aged during checks.
             if self.recovery_observation() is None:
                 raise RuntimeError('Robot/velocity smoother has not stopped after recovery')
@@ -601,6 +614,20 @@ class Trial:
                 subpath = self.recover(exc, record, original)
 
     def wait_motion(self, future, limit):
+        # The goal is already accepted. Keep the exit closed if it finished before the wait.
+        if self.motor_gate is None:
+            raise RuntimeError('Cannot run motion without the motor gate')
+        self.verify_velocity_ownership()
+        if future.done():
+            return
+        self.fresh()
+        self.motor_gate.open()
+        try:
+            self.monitor_motion(future, limit)
+        finally:
+            self.close_motor_gate()
+
+    def monitor_motion(self, future, limit):
         started = time.monotonic()
         self.stopped_at = None
         while not future.done():
@@ -660,6 +687,7 @@ class Trial:
             raise RuntimeError('Odometry travel limit reached')
 
     def finish(self):
+        self.close_motor_gate()
         if self.zero:
             self.publish_stop()
         if self.handle is not None and self.handle.accepted:

@@ -1,5 +1,5 @@
 # Real robot coverage: original acquisition stamps, one TF publisher per edge.
-# cmd_vel_out_topic defaults to a test topic; the launch motion argument selects motor output.
+# cmd_vel_out_topic defaults to a test topic; the launch motion argument selects the guarded trial input.
 amcl:
   ros__parameters:
     use_sim_time: false

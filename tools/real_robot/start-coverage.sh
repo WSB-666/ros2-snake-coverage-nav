@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Saved-map coverage. Default: all velocity output goes to a test topic.
-# ./start-coverage.sh motion:=true  enables the physical motor topic after localization.
+# ./start-coverage.sh motion:=true  routes velocity to the guarded trial input.
 set -eo pipefail
 TOOLS="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SNAKE_WS="$(cd -- "$TOOLS/../.." && pwd)"

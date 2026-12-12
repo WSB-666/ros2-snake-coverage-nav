@@ -22,8 +22,8 @@ def nodes(context):
     if not model.is_file():
         raise RuntimeError('未找到实车 URDF；请最后加载厂家工作区的 install/local_setup.bash')
     motion = LaunchConfiguration('motion').perform(context).lower() == 'true'
-    output = '/cmd_vel' if motion else '/coverage/test_cmd_vel'
-    # The motor output is disconnected by default. This is also used for live diagnostics.
+    output = '/coverage/guarded_cmd_vel' if motion else '/coverage/test_cmd_vel'
+    # The collision monitor never publishes directly to the motor topic.
     params = RewrittenYaml(
         source_file=str(HERE / 'nav2.yaml'),
         param_rewrites={

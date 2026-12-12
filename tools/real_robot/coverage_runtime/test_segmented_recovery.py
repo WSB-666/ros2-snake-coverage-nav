@@ -50,11 +50,12 @@ class RecoveryOrchestrationTest(unittest.TestCase):
         self.t = rt.Trial.__new__(rt.Trial)
         self.t.node = MagicMock()
         self.t.zero = MagicMock()
+        self.t.motor_gate = None
         self.t.stop_input = MagicMock()
         self.t.statuses = {}
         self.t.node.get_name.return_value = 'ordered_coverage_trial'
-        self.t.node.get_publishers_info_by_topic.return_value = [
-            NS(node_name='ordered_coverage_trial'), NS(node_name='collision_monitor')]
+        self.t.node.get_publishers_info_by_topic.side_effect = lambda topic: [NS(node_name={
+            '/cmd_vel': 'ordered_coverage_trial', rt.GUARDED_VELOCITY_TOPIC: 'collision_monitor'}[topic])]
         self.t.handle = self.t.motion_future = None
         self.t.report = {'recoveries': []}
         self.t.checkpoint = pose(.2)
@@ -262,12 +263,13 @@ class RecoveryOrchestrationTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Action still active'):
             self.recover()
         self.t.statuses = {}
+        self.t.node.get_publishers_info_by_topic.side_effect = None
         self.t.node.get_publishers_info_by_topic.return_value = [NS(node_name='teleop')]
         with self.assertRaisesRegex(RuntimeError, 'ownership changed'):
             self.recover()
 
     def test_collision_geometry_and_timeouts_must_match_actual_monitor(self):
-        params = ['/cmd_vel', '[[0.2,0.16],[0.2,-0.16],[-0.16,-0.16],[-0.16,0.16]]',
+        params = [rt.GUARDED_VELOCITY_TOPIC, '[[0.2,0.16],[0.2,-0.16],[-0.16,-0.16],[-0.16,0.16]]',
                   3, 'stop', True, '/mapping/scan', .5]
         def response(settings):
             return NS(values=[rt.Parameter('p'+str(i), value=value).to_parameter_msg().value
